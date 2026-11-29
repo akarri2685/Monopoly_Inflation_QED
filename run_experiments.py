@@ -9,6 +9,7 @@ Outputs (in --out):
     games.csv       one row per game per scenario
     timeseries.csv  one row per player per month checkpoint (long format)
     config.json     the exact settings used, for reproducibility
+    all_games.xlsx  readable workbook: every game per scenario + averages
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from typing import Iterable, List, Sequence, Tuple
 import pandas as pd
 
 from config import SCENARIOS, Config
+from export_workbook import build_workbook
 from game import Game, GameResult
 
 
@@ -121,6 +123,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     with open(os.path.join(args.out, "config.json"), "w") as f:
         json.dump({"config": asdict(cfg), "scenarios": scenarios, "games": args.games}, f, indent=2)
     print(f"Wrote {len(games)} games and {len(ts)} time-series rows to {args.out}/")
+    print(f"Wrote {build_workbook(args.out)}")
     print_overview(games, cfg)
 
 
