@@ -402,3 +402,30 @@ def test_parallel_and_serial_runs_identical():
     g1, t1 = run_games(SCENARIOS, range(6), cfg, workers=1)
     g2, t2 = run_games(SCENARIOS, range(6), cfg, workers=3)
     assert g1.equals(g2) and t1.equals(t2)
+
+
+# --- Analysis ---------------------------------------------------------------------
+
+def test_bootstrap_ci_reproducible_and_brackets_mean():
+    import numpy as np
+    from analysis import bootstrap_ci
+    x = np.arange(100, dtype=float)
+    assert bootstrap_ci(x) == bootstrap_ci(x)
+    lo, hi = bootstrap_ci(x)
+    assert lo < x.mean() < hi
+
+
+def test_holm_adjustment():
+    from analysis import holm
+    assert holm([0.01, 0.04, 0.03]) == pytest.approx([0.03, 0.06, 0.06])
+
+
+def test_analysis_end_to_end(tmp_path):
+    import analysis
+    from run_experiments import main
+    out = tmp_path / "res"
+    main(["--games", "8", "--out", str(out), "--workers", "1"])
+    analysis.run(str(out), max_month=24)
+    for f in ["summary.csv", "stats_tests.csv", "all_games.xlsx"]:
+        assert (out / f).exists()
+    assert len(list((out / "figures").glob("*.png"))) == 6
