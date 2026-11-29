@@ -12,6 +12,7 @@ Writes to results/robustness/:
     metrics.csv    mean of each key metric per check / setting / scenario
     rankings.csv   scenario ranking per metric, and whether it matches baseline
     claims.csv     whether each headline conclusion still holds (Mann-Whitney)
+    games.csv      every game of every setting (per-game results)
 """
 from __future__ import annotations
 
@@ -108,7 +109,7 @@ def claim_status(games: pd.DataFrame, metric: str, scenario: str, direction: str
 
 def run(n_games: int, which: List[str] | None, out_dir: str) -> None:
     checks = [BASELINE] + [c for c in CHECKS if which is None or c[0] in which]
-    metric_rows, rank_rows, claim_rows = [], [], []
+    metric_rows, rank_rows, claim_rows, all_games = [], [], [], []
     baseline_rank: Dict[str, str] = {}
 
     for check, label, changes in checks:
@@ -119,6 +120,8 @@ def run(n_games: int, which: List[str] | None, out_dir: str) -> None:
             label = f"{label}, {rpm} rounds/month (measured)"
         print(f"  {label} ...", flush=True)
         games, _ = run_games(SCENARIOS, range(n_games), cfg)
+        all_games.append(games.assign(check=check, setting=label,
+                                      rounds_per_month=cfg.rounds_per_month))
 
         means = games.groupby("scenario")[SUMMARY_METRICS].mean()
         for sc in SCENARIOS:
@@ -147,6 +150,7 @@ def run(n_games: int, which: List[str] | None, out_dir: str) -> None:
     metrics.to_csv(os.path.join(out_dir, "metrics.csv"), index=False)
     ranks.to_csv(os.path.join(out_dir, "rankings.csv"), index=False)
     claims.to_csv(os.path.join(out_dir, "claims.csv"), index=False)
+    pd.concat(all_games, ignore_index=True).to_csv(os.path.join(out_dir, "games.csv"), index=False)
 
     pd.set_option("display.width", 250)
     pd.set_option("display.max_colwidth", 60)

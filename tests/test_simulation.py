@@ -447,3 +447,18 @@ def test_ranking_highest_first():
     from robustness import ranking
     s = pd.Series({"normal": 2.0, "expansion": 3.0, "stagflation": 2.0, "hyperinflation": 1.0})
     assert ranking(s) == "E > N = S > H"
+
+
+def test_paper_workbook_builds(tmp_path):
+    import analysis
+    import make_paper_workbook
+    import robustness
+    from openpyxl import load_workbook
+    from run_experiments import main
+    out = tmp_path / "res"
+    main(["--games", "8", "--out", str(out), "--workers", "1"])
+    analysis.run(str(out), max_month=24)
+    robustness.run(5, ["players"], str(out / "robustness"))
+    path = make_paper_workbook.build(str(out), str(tmp_path / "paper.xlsx"))
+    wb = load_workbook(path)
+    assert "Question & Conclusions" in wb.sheetnames and len(wb.sheetnames) == 12

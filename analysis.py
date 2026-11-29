@@ -115,9 +115,9 @@ def holm(pvalues: Sequence[float]) -> List[float]:
     return adj.tolist()
 
 
-def significance_tests(games: pd.DataFrame) -> pd.DataFrame:
+def significance_tests(games: pd.DataFrame, metrics=None) -> pd.DataFrame:
     rows = []
-    for key, label in METRICS:
+    for key, label in (metrics or METRICS):
         if key not in games or key == "timed_out":
             continue
         groups = {sc: games.loc[games["scenario"] == sc, key].dropna().astype(float).to_numpy()
