@@ -105,6 +105,38 @@ class Game:
     def owns_full_group(self, pid: int, idx: int) -> bool:
         return all(self.owner[i] == pid for i in self.group_of(idx))
 
+    def build_peers(self, pid: int, idx: int) -> List[int]:
+        """Streets the even-building rule compares `idx` against."""
+        group = self.group_of(idx)
+        if self.cfg.build_rule == "full_set":
+            return group
+        # Ambiguity resolved: "streets in that group that the player owns"
+        # includes mortgaged ones (they have 0 houses, so they hold the others
+        # to at most 1 house until unmortgaged).
+        return [i for i in group if self.owner[i] == pid]
+
+    def can_build(self, pid: int, idx: int) -> bool:
+        """Is it legal for `pid` to add a house (or hotel) on `idx`?"""
+        space = self.board[idx]
+        if (space.kind != "street" or self.owner[idx] != pid
+                or self.mortgaged[idx] or self.houses[idx] >= B.HOTEL):
+            return False
+        if self.cfg.build_rule == "full_set":
+            group = self.group_of(idx)
+            if not self.owns_full_group(pid, idx) or any(self.mortgaged[i] for i in group):
+                return False
+        elif self.cfg.build_rule != "any_owned":
+            raise ValueError(f"Unknown build_rule {self.cfg.build_rule!r}")
+        # Even building: can't get more than 1 house ahead of a peer.
+        return self.houses[idx] <= min(self.houses[i] for i in self.build_peers(pid, idx))
+
+    def can_mortgage(self, idx: int) -> bool:
+        if self.mortgaged[idx]:
+            return False
+        if self.cfg.build_rule == "full_set":
+            return self.group_house_count(idx) == 0
+        return self.houses[idx] == 0
+
     def rent(self, idx: int, dice_total: int) -> int:
         """Rent owed on landing at `idx` (assumes an owner exists), current prices."""
         space = self.board[idx]
@@ -148,6 +180,7 @@ class Game:
         self.log(f"    P{p.id} buys {self.board[idx].name} for ${cost:,}")
 
     def build_house(self, p: Player, idx: int) -> None:
+        assert self.can_build(p.id, idx), "illegal build (even-building or ownership rule)"
         cost = B.house_cost(self.board[idx], self.price_index)
         self._pay_bank(p, cost)
         self.houses[idx] += 1
@@ -156,13 +189,16 @@ class Game:
         self.log(f"    P{p.id} builds {what} on {self.board[idx].name} for ${cost:,}")
 
     def sell_house(self, p: Player, idx: int) -> None:
+        peers = self.build_peers(p.id, idx)
+        assert self.houses[idx] > 0 and self.houses[idx] == max(self.houses[i] for i in peers), \
+            "uneven selling: must sell from the street with the most houses"
         value = B.house_sale_value(self.board[idx], self.price_index)
         self.houses[idx] -= 1
         self._receive_from_bank(p, value)
         self.log(f"    P{p.id} sells a house on {self.board[idx].name} for ${value:,}")
 
     def mortgage(self, p: Player, idx: int) -> None:
-        assert self.group_house_count(idx) == 0, "cannot mortgage a group with houses"
+        assert self.can_mortgage(idx), "mortgage not allowed while houses stand"
         value = B.mortgage_value(self.board[idx], self.price_index)
         self.mortgaged[idx] = True
         self._receive_from_bank(p, value)
@@ -352,15 +388,22 @@ class Game:
             assert p.cash >= 0, f"P{p.id} has negative cash"
             if p.bankrupt:
                 assert p.cash == 0 and not self.properties_of(p.id)
-        for g in self.board.street_groups:
-            idxs = self.board.groups[g]
-            hs = [self.houses[i] for i in idxs]
-            if any(hs):
-                owners = {self.owner[i] for i in idxs}
-                assert len(owners) == 1 and None not in owners, f"houses on split group {g}"
-                assert max(hs) - min(hs) <= 1, f"uneven building in {g}: {hs}"
-                assert not any(self.mortgaged[i] for i in idxs), f"mortgage in improved group {g}"
-            assert all(0 <= h <= B.HOTEL for h in hs)
+        full_set = self.cfg.build_rule == "full_set"
+        for i, h in enumerate(self.houses):
+            assert 0 <= h <= B.HOTEL
+            if h == 0:
+                continue
+            assert self.owner[i] is not None, "houses on a bank-owned street"
+            assert not self.mortgaged[i], f"mortgaged street with houses: {self.board[i].name}"
+            if full_set:
+                # Under "any_owned" a gap can appear by *buying* a new street in
+                # a group you've already built on; the even rule there is
+                # enforced at each build/sale (see build_house / sell_house).
+                peers = [self.houses[j] for j in self.build_peers(self.owner[i], i)]
+                assert max(peers) - min(peers) <= 1, f"uneven building around {self.board[i].name}"
+                group = self.group_of(i)
+                assert self.owns_full_group(self.owner[i], i), "houses on a split group"
+                assert not any(self.mortgaged[j] for j in group), "mortgage in improved group"
         for i, o in enumerate(self.owner):
             if o is None:
                 assert self.houses[i] == 0 and not self.mortgaged[i]

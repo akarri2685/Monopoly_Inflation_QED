@@ -194,29 +194,105 @@ def test_mortgage_and_unmortgage_values():
 
 # --- Building, liquidation, bankruptcy ------------------------------------------
 
-def test_build_order_and_reserve():
+def test_build_return_per_dollar():
+    b = B.Board()
+    assert S.build_return(b[28], 0) == pytest.approx((200 - 50) / 200)    # Boardwalk 0.75
+    assert S.build_return(b[14], 2) == pytest.approx((600 - 220) / 100)   # New York 3.8
+
+
+def test_build_order_best_return_and_reserve():
     g = Game("normal", 0)
     p = g.players[0]
     for i in ORANGE:
         g.owner[i] = 0
-    p.cash = 1000
+    p.cash = 10_000
+    order = []
     for _ in range(6):
+        before = list(g.houses)
         S.try_build(g, p)
-    # Fewest houses first, ties to the lower index -> 2,2,2 after 6 builds.
+        order.append(next(i for i in range(29) if g.houses[i] != before[i]))
+    # Level 0: NY 0.64 > St. James = Tennessee 0.56 (tie -> lower index).
+    # Level 1: NY 1.40 > St. James = Tennessee 1.30.
+    assert order == [14, 12, 13, 14, 12, 13]
     assert [g.houses[i] for i in ORANGE] == [2, 2, 2]
     p.cash = 240           # 240 - 100 = 140 < 150 reserve -> no build
     S.try_build(g, p)
     assert [g.houses[i] for i in ORANGE] == [2, 2, 2]
 
 
-def test_cheapest_group_built_first():
+def test_best_return_across_groups():
     g = Game("normal", 0)
     p = g.players[0]
-    for i in ORANGE + [1, 2]:     # orange (100/house) and brown (50/house)
+    for i in [1, 2, 14, 28]:     # Mediterranean, Baltic, New York, Boardwalk
         g.owner[i] = 0
-    p.cash = 5000
+    p.cash = 10_000
     S.try_build(g, p)
-    assert g.houses[1] == 1 and sum(g.houses[i] for i in ORANGE) == 0
+    assert g.houses[28] == 1     # Boardwalk 0.75 beats NY 0.64 and Baltic 0.32
+
+
+def test_any_owned_allows_single_street_and_keeps_owned_streets_even():
+    g = Game("normal", 0)
+    p = g.players[0]
+    g.owner[12] = 0               # St. James
+    g.owner[14] = 0               # New York; Tennessee belongs to someone else
+    g.owner[13] = 1
+    p.cash = 10_000
+    for _ in range(4):
+        S.try_build(g, p)
+    assert (g.houses[12], g.houses[13], g.houses[14]) == (2, 0, 2)
+    assert not g.can_build(1, 13) or g.houses[13] == 0  # opponent unaffected
+
+
+def test_any_owned_new_purchase_must_catch_up():
+    # Built Boardwalk alone, then bought Park Place: only Park Place may be built
+    # until it catches up to within one house.
+    g = Game("normal", 0)
+    p = g.players[0]
+    g.owner[28] = 0
+    g.houses[28] = 3
+    g.owner[27] = 0
+    assert g.can_build(0, 27) and not g.can_build(0, 28)
+    p.cash = 10_000
+    for _ in range(2):
+        S.try_build(g, p)
+    assert (g.houses[27], g.houses[28]) == (2, 3)
+    assert not g.can_build(0, 28)          # Boardwalk is already one ahead
+    S.try_build(g, p)
+    assert (g.houses[27], g.houses[28]) == (3, 3)
+    assert g.can_build(0, 28)
+
+
+def test_any_owned_mortgaged_peer_caps_building():
+    g = Game("normal", 0)
+    p = g.players[0]
+    g.owner[12] = g.owner[14] = 0
+    g.mortgaged[12] = True
+    p.cash = 10_000
+    for _ in range(5):
+        S.try_build(g, p)
+    assert g.houses[14] == 1 and g.houses[12] == 0
+
+
+def test_full_set_rule_requires_whole_group():
+    g = Game("normal", 0, Config(build_rule="full_set"))
+    p = g.players[0]
+    g.owner[12] = g.owner[14] = 0
+    p.cash = 10_000
+    S.try_build(g, p)
+    assert sum(g.houses) == 0
+    g.owner[13] = 0
+    S.try_build(g, p)
+    assert g.houses[14] == 1
+
+
+def test_mortgage_rule_depends_on_build_rule():
+    for rule, allowed in (("any_owned", True), ("full_set", False)):
+        g = Game("normal", 0, Config(build_rule=rule))
+        for i in ORANGE:
+            g.owner[i] = 0
+        g.houses[14] = 1
+        assert not g.can_mortgage(14)          # never with houses on it
+        assert g.can_mortgage(12) is allowed   # sibling: only under any_owned
 
 
 def test_liquidation_sells_evenly_then_mortgages():
@@ -256,12 +332,15 @@ def test_bankruptcy_returns_property_to_bank_and_pays_creditor():
 
 # --- Whole-game invariants and accounting ----------------------------------------
 
+@pytest.mark.parametrize("build_rule", ["any_owned", "full_set"])
 @pytest.mark.parametrize("scenario", SCENARIOS)
-def test_invariants_hold_every_turn(scenario):
-    # check_invariants=True asserts even building, no mortgages in improved
-    # groups, no negative cash, and exact money accounting after every turn.
+def test_invariants_hold_every_turn(scenario, build_rule):
+    # check_invariants=True asserts even building, no mortgaged street with
+    # houses (and the full-set conditions under that rule), no negative cash,
+    # and exact money accounting after every turn.
+    cfg = Config(build_rule=build_rule)
     for seed in range(40):
-        Game(scenario, seed, check_invariants=True).run()
+        Game(scenario, seed, cfg, check_invariants=True).run()
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS)

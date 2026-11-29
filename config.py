@@ -31,8 +31,16 @@ class Config:
     stag_unemployment: float = 0.08
     hyper_monthly_rate: float = 0.50   # Cagan threshold (Zimbabwe, Mar 2007)
 
+    # --- Building rule ---------------------------------------------------
+    # "any_owned": build on any unmortgaged street you own; even-building only
+    #              among the streets of that group you own; a street can't be
+    #              mortgaged while it has houses. (default)
+    # "full_set":  standard Monopoly - full color group, no mortgages in it;
+    #              a street can't be mortgaged while its group has houses.
+    build_rule: str = "any_owned"
+
     # --- Strategy --------------------------------------------------------
-    min_reserve: float = 150.0         # emergency-fund floor (x price index)
+    min_reserve: float = 150.0        # emergency-fund floor (x price index)
     reserve_factor: float = 1.0        # multiple of the most dangerous rent
     # Optional per-seat reserve factors (saver/investor extension). When None,
     # every player uses `reserve_factor` (STRATEGY_MODE = "standard").

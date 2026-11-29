@@ -52,28 +52,22 @@ def try_unmortgage(game: "Game", player: "Player") -> None:
         game.unmortgage(player, idx)
 
 
-def buildable_groups(game: "Game", player: "Player"):
-    """Street groups the player fully owns, none mortgaged, not all hotels."""
-    out = []
-    for g in game.board.street_groups:
-        idxs = game.board.groups[g]
-        if (all(game.owner[i] == player.id for i in idxs)
-                and not any(game.mortgaged[i] for i in idxs)
-                and any(game.houses[i] < B.HOTEL for i in idxs)):
-            out.append(g)
-    return out
+def build_return(space: B.Space, level: int) -> float:
+    """Extra rent per dollar of house cost from adding one level (base values).
+
+    Ambiguity resolved: "rent at current level" for an unimproved street is the
+    table's base rent, not the doubled full-group rent.
+    """
+    return (space.rents[level + 1] - space.rents[level]) / space.house_cost
 
 
 def try_build(game: "Game", player: "Player") -> None:
-    """Build at most one house (or hotel upgrade) per turn."""
-    groups = buildable_groups(game, player)
-    if not groups:
+    """Build at most one house (or hotel upgrade) per turn, on the legal street
+    with the best return per dollar (tie -> lower board index)."""
+    candidates = [i for i in game.properties_of(player.id) if game.can_build(player.id, i)]
+    if not candidates:
         return
-    # Lowest house cost; tie -> group whose first property has the lower index.
-    g = min(groups, key=lambda g: (game.board[game.board.groups[g][0]].house_cost,
-                                   game.board.groups[g][0]))
-    # Fewest houses (tie -> lower index). This automatically keeps building even.
-    idx = min(game.board.groups[g], key=lambda i: (game.houses[i], i))
+    idx = max(candidates, key=lambda i: (build_return(game.board[i], game.houses[i]), -i))
     cost = B.house_cost(game.board[idx], game.price_index)
     if player.cash - cost >= reserve(game, player):
         game.build_house(player, idx)
@@ -82,15 +76,19 @@ def try_build(game: "Game", player: "Player") -> None:
 # --- Liquidation ---------------------------------------------------------------
 
 def _next_house_to_sell(game: "Game", player: "Player") -> Optional[int]:
+    """Lowest house-cost group first (tie -> lower first index); within it, the
+    player's own street with the most houses (tie -> higher index). Selling
+    from the top keeps building even."""
+    def owned(g):
+        return [i for i in game.board.groups[g] if game.owner[i] == player.id]
+
     groups = [g for g in game.board.street_groups
-              if any(game.owner[i] == player.id and game.houses[i] > 0
-                     for i in game.board.groups[g])]
+              if any(game.houses[i] > 0 for i in owned(g))]
     if not groups:
         return None
     g = min(groups, key=lambda g: (game.board[game.board.groups[g][0]].house_cost,
                                    game.board.groups[g][0]))
-    # Most houses (tie -> higher index): selling from the top keeps it even.
-    return max(game.board.groups[g], key=lambda i: (game.houses[i], i))
+    return max(owned(g), key=lambda i: (game.houses[i], i))
 
 
 def liquidate(game: "Game", player: "Player", amount_owed: int) -> None:
@@ -111,8 +109,9 @@ def liquidate(game: "Game", player: "Player", amount_owed: int) -> None:
         return
 
     pi = game.price_index
-    candidates = [i for i in game.properties_of(player.id)
-                  if not game.mortgaged[i] and game.group_house_count(i) == 0]
+    # All of the player's houses are sold by now, so every unmortgaged property
+    # is "unimproved"; can_mortgage applies the build rule's mortgage condition.
+    candidates = [i for i in game.properties_of(player.id) if game.can_mortgage(i)]
     for idx in sorted(candidates, key=lambda i: (B.price(game.board[i], pi), i)):
         if player.cash >= amount_owed:
             break
