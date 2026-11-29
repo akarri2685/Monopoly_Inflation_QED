@@ -6,14 +6,14 @@ Run after run_experiments.py, analysis.py and robustness.py:
 Sheets
     Read Me                   what the experiment is, how to read each sheet
     Question & Conclusions    research question, hypotheses, conclusions, limitations
-    Key Results               averages per scenario (Excel formulas over 'Game Data'),
+    Key Results               averages per scenario,
                               % difference vs Normal, 95% CIs, medians
     Full Statistics           every measure x scenario: N, mean, median, SD, min, max, 95% CI
     Significance              every test: Kruskal-Wallis + Mann-Whitney vs Normal, plain English
     Over Time                 month-by-month averages (months 0-75) + chart
     Graphs                    the six figures from analysis.py
     Robustness Summary        do the conclusions hold? rankings, claim details
-    Robustness Averages       averages for every robustness setting (formulas over 'Robustness Data')
+    Robustness Averages       averages for every robustness setting
     Game Data                 all 1,000 main-experiment games, every column
     Robustness Data           all 6,800 robustness games, every column
     Settings                  exact parameters, and the list of robustness changes
@@ -238,41 +238,39 @@ def sheet_key_results(wb, letters, last_row, games, rpm):
     put(ws, 2, 1, "250 games per scenario; every scenario uses the same dice (games 0-249). "
                   "Real net worth = net worth / price index, in starting-economy dollars.", F_NOTE)
     cols = ["Measure"] + [NAME[s] for s in SCEN]
-    rng_scen = f"'Game Data'!${letters['scenario_name']}$2:${letters['scenario_name']}${last_row}"
+    # Every number is written as a plain value (computed in Python from the
+    # 'Game Data' sheet), so it shows in any viewer - formulas would appear
+    # blank in previews that don't recalculate.
+    g = prepare_games(games, rpm)
+    means = g.groupby("scenario")[[k for _, k, _ in KEY_ROWS]].mean()
 
     r = 4
-    put(ws, r, 1, "A. Averages (mean of 250 games) - Excel formulas over the 'Game Data' sheet",
-        F_SECTION)
+    put(ws, r, 1, "A. Averages (mean of 250 games per scenario)", F_SECTION)
     r += 1
     header_row(ws, r, cols)
     r += 1
     put(ws, r, 1, "Games played", border=LINE)
     for c, sc in enumerate(SCEN, start=2):
-        put(ws, r, c, f"=COUNTIF({rng_scen},\"{NAME[sc]}\")", fmt=INT, border=LINE)
-    row_of = {}
+        put(ws, r, c, int((g.scenario == sc).sum()), fmt=INT, border=LINE)
     for label, key, fmt in KEY_ROWS:
         r += 1
-        row_of[key] = r
         bold = F_BOLD if label.startswith("Real") else F_BODY
         put(ws, r, 1, label, bold, border=LINE)
-        L = letters[key]
         for c, sc in enumerate(SCEN, start=2):
-            put(ws, r, c, f"=AVERAGEIFS('Game Data'!${L}$2:${L}${last_row},{rng_scen},\"{NAME[sc]}\")",
-                bold, fmt=fmt, border=LINE)
+            put(ws, r, c, float(means.loc[sc, key]), bold, fmt=fmt, border=LINE)
 
     r += 2
-    put(ws, r, 1, "B. Difference from Normal (%) - formulas from table A", F_SECTION)
+    put(ws, r, 1, "B. Difference from Normal (%)", F_SECTION)
     r += 1
     header_row(ws, r, cols)
     labels = {k: lab for lab, k, _ in KEY_ROWS}
     for key in PCT_DIFF_KEYS:
         r += 1
         put(ws, r, 1, labels[key], border=LINE)
-        base = f"$B${row_of[key]}"
-        for c in range(2, 6):
-            col = get_column_letter(c)
-            put(ws, r, c, f"=IF({base}=0,\"-\",({col}{row_of[key]}-{base})/{base})",
-                fmt=PCT_SIGNED, border=LINE)
+        base = means.loc["normal", key]
+        for c, sc in enumerate(SCEN, start=2):
+            v = None if base == 0 else float((means.loc[sc, key] - base) / base)
+            put(ws, r, c, v if v is not None else "-", fmt=PCT_SIGNED, border=LINE)
 
     r += 2
     put(ws, r, 1, "C. 95% confidence intervals for the average [low - high]", F_SECTION)
@@ -602,14 +600,15 @@ def sheet_robustness_summary(wb, claims, ranks):
     return counts, len(settings)
 
 
-def sheet_robustness_averages(wb, letters, last_row, settings):
+def sheet_robustness_averages(wb, rgames, settings):
     ws = wb.create_sheet("Robustness Averages")
     put(ws, 1, 1, "Averages for every robustness setting", F_TITLE)
-    put(ws, 2, 1, "Each average is an Excel formula over the 'Robustness Data' sheet (100 games per "
-                  "scenario per setting). 'Default settings' is the baseline the others are "
-                  "compared with.", F_NOTE)
-    rng_set = f"'Robustness Data'!${letters['setting']}$2:${letters['setting']}${last_row}"
-    rng_sc = f"'Robustness Data'!${letters['scenario_name']}$2:${letters['scenario_name']}${last_row}"
+    put(ws, 2, 1, "Mean of 100 games per scenario per setting (computed from the 'Robustness Data' "
+                  "sheet). 'Default settings' is the baseline the others are compared with.", F_NOTE)
+    g = prepare_games(rgames, None)
+    keys = [k for _, k, _ in ROB_METRICS]
+    means = g.groupby(["setting", "scenario"])[keys].mean()
+    counts = g.groupby(["setting", "scenario"]).size()
     header_row(ws, 4, ["Setting changed", "Scenario", "Games"] + [l for l, _, _ in ROB_METRICS],
                height=44)
     r = 4
@@ -618,12 +617,10 @@ def sheet_robustness_averages(wb, letters, last_row, settings):
             r += 1
             put(ws, r, 1, s, border=LINE)
             put(ws, r, 2, NAME[sc], border=LINE)
-            crit = f'{rng_set},"{s}",{rng_sc},"{NAME[sc]}"'
-            put(ws, r, 3, f"=COUNTIFS({crit})", fmt=INT, border=LINE)
+            put(ws, r, 3, int(counts.loc[(s, sc)]), fmt=INT, border=LINE)
             for c, (_, key, fmt) in enumerate(ROB_METRICS, start=4):
-                L = letters[key]
-                put(ws, r, c, f"=AVERAGEIFS('Robustness Data'!${L}$2:${L}${last_row},{crit})",
-                    fmt=fmt, border=LINE)
+                v = means.loc[(s, sc), key]
+                put(ws, r, c, None if pd.isna(v) else float(v), fmt=fmt, border=LINE)
     ws.freeze_panes = "D5"
     ws.auto_filter.ref = f"A4:{get_column_letter(3 + len(ROB_METRICS))}{r}"
     widths(ws, [44, 20, 8] + [14] * len(ROB_METRICS))
@@ -835,7 +832,6 @@ def sheet_readme(ws):
         ("Game Data", "All 1,000 main-experiment games (filterable)."),
         ("Robustness Data", "All 6,800 robustness games (filterable)."),
         ("Settings", "The exact parameters used, and the list of robustness changes."),
-        ("Note", "Formulas calculate when the file is opened in Excel, Numbers or Google Sheets."),
     ]
     for i, (a, b) in enumerate(lines, start=3):
         put(ws, i, 1, a, F_BOLD, align=WRAP)
@@ -870,13 +866,14 @@ def build(results=RESULTS, out=OUT):
     sheet_over_time(wb, ts, cfg_obj)
     sheet_graphs(wb, results)
     counts, n_settings = sheet_robustness_summary(wb, claims, ranks)
-    sheet_robustness_averages(wb, rletters, rlast, settings)
+    sheet_robustness_averages(wb, rgames, settings)
     sheet_settings(wb, cfg, settings)
     sheet_conclusions(wb, games, tests, counts, n_settings, rpm)
 
-    order = ["Read Me", "Question & Conclusions", "Key Results", "Full Statistics", "Significance",
-             "Over Time", "Graphs", "Robustness Summary", "Robustness Averages", "Game Data",
-             "Robustness Data", "Settings"]
+    # Data first: the main results table is the sheet that opens.
+    order = ["Key Results", "Full Statistics", "Significance", "Over Time", "Graphs",
+             "Robustness Summary", "Robustness Averages", "Game Data", "Robustness Data",
+             "Question & Conclusions", "Settings", "Read Me"]
     wb._sheets = [wb[n] for n in order]
     wb.active = 0
     wb.save(out)
