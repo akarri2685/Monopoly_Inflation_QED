@@ -429,3 +429,21 @@ def test_analysis_end_to_end(tmp_path):
     for f in ["summary.csv", "stats_tests.csv", "all_games.xlsx"]:
         assert (out / f).exists()
     assert len(list((out / "figures").glob("*.png"))) == 6
+
+
+def test_robustness_quick(tmp_path):
+    import pandas as pd
+    import robustness
+    robustness.run(6, ["players", "board"], str(tmp_path))
+    ranks = pd.read_csv(tmp_path / "rankings.csv")
+    assert list(ranks["check"]) == ["baseline", "players", "players", "board"]
+    assert (ranks.iloc[0][[c for c in ranks.columns if c.endswith("baseline?")]] == "Yes").all()
+    claims = pd.read_csv(tmp_path / "claims.csv")
+    assert len(claims) == 4 * len(robustness.CLAIMS)
+
+
+def test_ranking_highest_first():
+    import pandas as pd
+    from robustness import ranking
+    s = pd.Series({"normal": 2.0, "expansion": 3.0, "stagflation": 2.0, "hyperinflation": 1.0})
+    assert ranking(s) == "E > N = S > H"
