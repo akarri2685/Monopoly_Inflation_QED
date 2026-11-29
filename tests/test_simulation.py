@@ -462,3 +462,9 @@ def test_paper_workbook_builds(tmp_path):
     path = make_paper_workbook.build(str(out), str(tmp_path / "paper.xlsx"))
     wb = load_workbook(path)
     assert "Question & Conclusions" in wb.sheetnames and len(wb.sheetnames) == 12
+    import make_simple_workbook
+    simple = load_workbook(make_simple_workbook.build(str(out), str(tmp_path / "simple.xlsx")))
+    assert simple.sheetnames[0] == "Results" and "Math Connections" in simple.sheetnames
+    formulas = [c for ws in simple for row in ws.iter_rows() for c in row
+                if isinstance(c.value, str) and c.value.startswith("=")]
+    assert not formulas  # plain values only, so every viewer shows the numbers

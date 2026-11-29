@@ -1,4 +1,6 @@
-"""Build QED_Results.xlsx: one workbook with every result the paper needs.
+"""Build QED_Results_Detailed.xlsx: the advanced workbook (confidence intervals,
+significance tests, all data). The simple, middle-school version is built by
+make_simple_workbook.py.
 
 Run after run_experiments.py, analysis.py and robustness.py:
     python make_paper_workbook.py
@@ -35,7 +37,7 @@ from openpyxl.utils import get_column_letter
 from analysis import bootstrap_ci, load_config, significance_tests
 
 RESULTS = "results"
-OUT = "QED_Results.xlsx"
+OUT = "QED_Results_Detailed.xlsx"
 
 RESEARCH_QUESTION = ("How do monetary expansion, stagflation, and hyperinflation affect real "
                      "household net worth, insolvency, and wealth inequality relative to a "

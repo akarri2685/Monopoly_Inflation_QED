@@ -29,6 +29,9 @@ from scipy.stats import kruskal, mannwhitneyu  # noqa: E402
 from config import Config, next_price_index, scenario_params  # noqa: E402
 
 N_BOOT = 2000
+# Graphs are written for a middle-school audience by default: no confidence
+# bands or error bars. `python analysis.py --show-ci` draws them.
+SHOW_CI = False
 BOOT_SEED = 12345
 SCENARIOS = ["normal", "expansion", "stagflation", "hyperinflation"]
 LABEL = {"normal": "Normal", "expansion": "Expansion",
@@ -225,17 +228,22 @@ def fig_bankruptcy(summary: pd.DataFrame, horizons: List[int], path: str) -> Non
         sub = summary[(summary["scenario"] == sc)].set_index("metric")
         keys = [f"bankruptcy_rate_m{m}" for m in horizons]
         mean = sub.loc[keys, "mean"].to_numpy()
-        err = np.vstack([mean - sub.loc[keys, "ci_low"], sub.loc[keys, "ci_high"] - mean])
-        ax.bar(xs + (k - 1.5) * width, mean, width, color=COLOR[sc], label=LABEL[sc],
-               edgecolor="white", linewidth=2, yerr=err, capsize=3,
-               error_kw={"ecolor": TEXT, "elinewidth": 1})
+        err = (np.vstack([mean - sub.loc[keys, "ci_low"], sub.loc[keys, "ci_high"] - mean])
+               if SHOW_CI else None)
+        bars = ax.bar(xs + (k - 1.5) * width, mean, width, color=COLOR[sc], label=LABEL[sc],
+                      edgecolor="white", linewidth=2, yerr=err, capsize=3,
+                      error_kw={"ecolor": TEXT, "elinewidth": 1})
+        if not SHOW_CI:
+            ax.bar_label(bars, labels=[f"{v:.0%}" for v in mean], fontsize=8, color=TEXT2,
+                         padding=2)
     ax.set_xticks(xs, [f"Month {m}" for m in horizons])
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.0%}"))
-    _style(ax, "Share of players bankrupt, by scenario", "", "Players bankrupt (95% CI)")
+    _style(ax, "Share of players who went broke, by scenario", "",
+           "Players bankrupt" + (" (95% CI)" if SHOW_CI else ""))
     ax.legend(frameon=False, ncol=4, loc="upper left")
     ax.set_ylim(0, max(0.8, ax.get_ylim()[1]))
-    _subtitle(fig, "250 games per scenario, same dice in every scenario. At game end the rate is "
-                   "75% everywhere (one winner of 4), so fixed months are compared.")
+    _subtitle(fig, "Average of 250 games per scenario, same dice in every scenario. At the end of "
+                   "every game 3 of 4 players are broke, so we compare at months 3, 6 and 12.")
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(path, dpi=200)
     plt.close(fig)
@@ -249,7 +257,8 @@ def fig_over_time(series: Dict[str, pd.DataFrame], max_month: float, title: str,
         mat = mat.loc[:, mat.columns <= max_month]
         mean, lo, hi = bootstrap_band(mat.to_numpy(dtype=float))
         months = mat.columns.to_numpy(dtype=float)
-        ax.fill_between(months, lo, hi, color=COLOR[sc], alpha=0.18, linewidth=0)
+        if SHOW_CI:
+            ax.fill_between(months, lo, hi, color=COLOR[sc], alpha=0.18, linewidth=0)
         ax.plot(months, mean, color=COLOR[sc], linewidth=2, label=LABEL[sc])
         ends[sc] = mean[-1]
     ax.set_xlim(0, max_month)
@@ -258,8 +267,9 @@ def fig_over_time(series: Dict[str, pd.DataFrame], max_month: float, title: str,
     _style(ax, title, "Game month (4 rounds = 1 month)", ylabel, pad=30)
     _legend_above(ax)
     _direct_labels(ax, ends, max_month)
-    _subtitle(fig, "Line = mean of 250 games; band = 95% bootstrap CI. After a game ends its final "
-                   "values are carried forward.")
+    _subtitle(fig, "Each line is the average of 250 games"
+                   + ("; band = 95% bootstrap CI" if SHOW_CI else "")
+                   + ". After a game ends, its final values are kept for the later months.")
     fig.tight_layout(rect=(0, 0.03, 0.9, 1))
     fig.savefig(path, dpi=200)
     plt.close(fig)
@@ -301,17 +311,17 @@ def fig_nominal_vs_real(nominal: Dict[str, pd.DataFrame], real: Dict[str, pd.Dat
         rea = real[sc].loc[:, real[sc].columns <= max_month]
         months = nom.columns.to_numpy(dtype=float)
         ax.plot(months, nom.mean().to_numpy(), color=COLOR[sc], linewidth=2,
-                label="Nominal (dollars held)")
+                label="Dollars held (nominal)")
         ax.plot(months, rea.mean().to_numpy(), color=TEXT, linewidth=2, linestyle="--",
-                label="Real (starting-price dollars)")
+                label="What it can buy (real)")
         log = sc == "hyperinflation"
         if log:
             ax.plot(months, nom.median().to_numpy(), color=COLOR[sc], linewidth=1.2,
-                    linestyle=":", label="Nominal, median game")
+                    linestyle=":", label="Dollars held, median game")
             ax.set_yscale("log")
             ax.yaxis.set_major_locator(LogLocator(base=10))
         ax.yaxis.set_major_formatter(FuncFormatter(_money))
-        _style(ax, LABEL[sc] + (" (log scale)" if log else ""), "Game month", "Mean net worth")
+        _style(ax, LABEL[sc] + (" (log scale)" if log else ""), "Game month", "Average net worth")
         ax.set_xlim(0, max_month)
         if not log:
             ax.set_ylim(bottom=0)
@@ -322,9 +332,10 @@ def fig_nominal_vs_real(nominal: Dict[str, pd.DataFrame], real: Dict[str, pd.Dat
                   bbox_to_anchor=None if log else (1.0, 0.12))
     fig.suptitle("More money is not more wealth: nominal vs real net worth",
                  x=0.01, ha="left", fontsize=14, fontweight="bold", color=TEXT)
-    _subtitle(fig, "Mean of 250 games per scenario (bankrupt players count as $0). Real = nominal / "
-                   "price index.\nHyperinflation uses a log scale; its mean is pulled up by a few "
-                   "very long games, so the median game is also shown.")
+    _subtitle(fig, "Average of 250 games per scenario (broke players count as $0). Real wealth = "
+                   "dollars held / price level = what the money can buy at starting prices.\n"
+                   "Hyperinflation uses a log scale (each grid line is 10x the one below); one very "
+                   "long game pulls its average up, so the median game is also shown.")
     fig.tight_layout(rect=(0, 0.05, 1, 0.96))
     fig.savefig(path, dpi=200)
     plt.close(fig)
@@ -372,7 +383,9 @@ def load_config(results_dir: str) -> Config:
     return Config(**raw)
 
 
-def run(results_dir: str, max_month: float) -> None:
+def run(results_dir: str, max_month: float, show_ci: bool = False) -> None:
+    global SHOW_CI
+    SHOW_CI = show_ci
     cfg = load_config(results_dir)
     games = pd.read_csv(os.path.join(results_dir, "games.csv"))
     games["timed_out"] = (games["end_reason"] == "timeout").astype(float)
@@ -425,5 +438,7 @@ if __name__ == "__main__":
     ap.add_argument("--results", default="results")
     ap.add_argument("--max-month", type=float, default=24,
                     help="right edge of the over-time graphs (95%% of games end by ~month 21)")
+    ap.add_argument("--show-ci", action="store_true",
+                    help="draw 95%% confidence bands/error bars on the graphs")
     args = ap.parse_args()
-    run(args.results, args.max_month)
+    run(args.results, args.max_month, args.show_ci)

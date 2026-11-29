@@ -4,3 +4,4 @@ __pycache__/
 results/
 .DS_Store
 QED_Results.xlsx
+QED_Results_Detailed.xlsx
