@@ -381,3 +381,24 @@ def test_small_board_without_rail_and_utilities():
     assert g.board.size == 23
     assert all(s.kind in ("go", "street") for s in g.board.spaces)
     g.run()
+
+
+# --- Fixed-horizon measurements and the experiment runner -------------------------
+
+def test_horizon_measurements_match_timeseries():
+    for sc in SCENARIOS:
+        res = Game(sc, 3).run()
+        for m in (3, 6, 12):
+            rows = [r for r in res.timeseries if r["round"] == m * 4]
+            assert res.summary[f"bankruptcy_rate_m{m}"] == sum(r["bankrupt"] for r in rows) / 4
+            assert res.summary[f"gini_m{m}"] == rows[0]["gini"]
+            assert res.summary[f"mean_real_net_worth_m{m}"] == pytest.approx(
+                sum(r["real_net_worth"] for r in rows) / 4)
+
+
+def test_parallel_and_serial_runs_identical():
+    from run_experiments import run_games
+    cfg = Config()
+    g1, t1 = run_games(SCENARIOS, range(6), cfg, workers=1)
+    g2, t2 = run_games(SCENARIOS, range(6), cfg, workers=3)
+    assert g1.equals(g2) and t1.equals(t2)

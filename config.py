@@ -20,6 +20,11 @@ class Config:
     max_rounds: int = 300
     rounds_per_month: int = 4          # 1 month ~ 1 lap of the 29-space board
     include_rail_util: bool = True     # False -> 23-space board (robustness)
+    # Fixed comparison points (game months). Bankruptcy rate, real net worth
+    # and Gini are also reported at these times, because under "any_owned"
+    # nearly every game ends with one winner, which makes the end-of-game
+    # bankruptcy rate (0.75) and Gini (0.75) identical across scenarios.
+    horizon_months: Tuple[int, ...] = (3, 6, 12)
 
     # --- Wages (GO pay is never scaled by the price index) ----------------
     normal_go_pay: int = 200

@@ -30,6 +30,7 @@ class Player:
     bankrupt_round: Optional[int] = None
     turns_taken: int = 0
     laps: int = 0                      # times passed or landed on GO
+    distance: int = 0                  # total spaces moved
     rolls: List[int] = field(default_factory=list)
 
 
@@ -265,6 +266,7 @@ class Game:
     def take_turn(self, p: Player) -> None:
         p.turns_taken += 1
         total = self.roll(p)
+        p.distance += total
         new_pos = p.pos + total
         if new_pos >= self.board.size:  # rolls are <= 12 < board size: at most one lap
             new_pos -= self.board.size
@@ -363,8 +365,12 @@ class Game:
         n = len(self.players)
         bankrupt_rounds = [p.bankrupt_round for p in self.players if p.bankrupt]
         n_bankrupt = len(bankrupt_rounds)
-        laps = [p.turns_taken / p.laps for p in self.players if p.laps > 0]
-        return {
+        # Rounds per lap = board size / average spaces moved per turn. (Counting
+        # completed laps instead would ignore the unfinished last lap, which
+        # biases the figure upward in short games.)
+        laps = [self.board.size * p.turns_taken / p.distance
+                for p in self.players if p.distance > 0]
+        summary = {
             "scenario": self.scenario, "seed": self.seed,
             "end_reason": self.end_reason, "rounds_played": self.round,
             "winner_id": self.winner_id, "n_bankrupt": n_bankrupt,
@@ -380,6 +386,25 @@ class Game:
             "unemployment_events": self.unemployment_events,
             "avg_rounds_per_lap": sum(laps) / len(laps) if laps else None,
         }
+        summary.update(self.horizon_measurements())
+        return summary
+
+    def horizon_measurements(self) -> Dict[str, object]:
+        """Bankruptcy rate, mean real net worth, Gini and price index at each
+        fixed horizon month, read from the (carried-forward) time series."""
+        out: Dict[str, object] = {}
+        rpm = self.cfg.rounds_per_month
+        for m in self.cfg.horizon_months:
+            rows = [r for r in self.timeseries if r["round"] == m * rpm]
+            if not rows:  # horizon beyond max_rounds
+                continue
+            n = len(rows)
+            out[f"bankruptcy_rate_m{m}"] = sum(r["bankrupt"] for r in rows) / n
+            out[f"mean_real_net_worth_m{m}"] = sum(r["real_net_worth"] for r in rows) / n
+            out[f"gini_m{m}"] = rows[0]["gini"]
+            out[f"price_index_m{m}"] = rows[0]["price_index"]
+            out[f"game_over_m{m}"] = rows[0]["game_over"]
+        return out
 
     # ------------------------------------------------------------ invariants
 
@@ -410,15 +435,3 @@ class Game:
         expected = (self.cfg.n_players * self.cfg.starting_cash + self.ledger.go_paid
                     - self.ledger.paid_to_bank + self.ledger.received_from_bank)
         assert sum(p.cash for p in self.players) == expected, "money leaked"
-
-
-if __name__ == "__main__":
-    import argparse
-    ap = argparse.ArgumentParser(description="Play one game with a turn-by-turn log.")
-    ap.add_argument("--scenario", default="normal")
-    ap.add_argument("--seed", type=int, default=0)
-    args = ap.parse_args()
-    res = Game(args.scenario, args.seed, verbose=True, check_invariants=True).run()
-    print()
-    for k, v in res.summary.items():
-        print(f"{k:>30}: {v}")
